@@ -2,6 +2,9 @@ package org.firstinspires.ftc.teamcode;
 
 import android.content.Context;
 
+import com.acmerobotics.dashboard.FtcDashboard;
+import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
+
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
@@ -30,9 +33,16 @@ public class TankShooterTeleOp extends OpMode {
     private boolean previousTargetDecrease;
     private boolean previousTargetSave;
     private long flywheelInReadyRangeSinceNanos;
+    private double previousFlywheelVelocity;
+    private long previousVelocitySampleNanos;
+    private double lastAppliedP = Double.NaN;
+    private double lastAppliedI = Double.NaN;
+    private double lastAppliedD = Double.NaN;
+    private double lastAppliedF = Double.NaN;
 
     @Override
     public void init() {
+        telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
         leftDriver = hardwareMap.get(DcMotor.class, RobotTuning.LEFT_DRIVER_NAME);
         rightDriver = hardwareMap.get(DcMotor.class, RobotTuning.RIGHT_DRIVER_NAME);
         flywheel = hardwareMap.get(DcMotorEx.class, RobotTuning.FLYWHEEL_NAME);
@@ -60,7 +70,24 @@ public class TankShooterTeleOp extends OpMode {
         maximumFlywheelSpeed = RobotTuning.getMaximumFlywheelTicksPerSecond(flywheel);
         targetFlywheelSpeed = RobotTuning.loadTargetSpeed(
                 hardwareMap.appContext, maximumFlywheelSpeed);
-        applySavedFlywheelPidf(hardwareMap.appContext);
+        DashboardConfig.targetFlywheelTicksPerSecond = targetFlywheelSpeed;
+        double[] savedPidf = RobotTuning.loadVelocityPidf(hardwareMap.appContext);
+        if (savedPidf != null) {
+            DashboardConfig.useCustomFlywheelPidf = true;
+            DashboardConfig.flywheelP = savedPidf[0];
+            DashboardConfig.flywheelI = savedPidf[1];
+            DashboardConfig.flywheelD = savedPidf[2];
+            DashboardConfig.flywheelF = savedPidf[3];
+        }
+        if (savedPidf == null) {
+            com.qualcomm.robotcore.hardware.PIDFCoefficients defaults =
+                    flywheel.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
+            DashboardConfig.flywheelP = defaults.p;
+            DashboardConfig.flywheelI = defaults.i;
+            DashboardConfig.flywheelD = defaults.d;
+            DashboardConfig.flywheelF = defaults.f;
+        }
+        applyDashboardPidf();
 
         // Initial baseline: start with the wedge down to keep it in a predictable state at init.
         wedgeServo.setPosition(RobotTuning.WEDGE_DOWN_POSITION);
@@ -77,6 +104,9 @@ public class TankShooterTeleOp extends OpMode {
 
     @Override
     public void loop() {
+        targetFlywheelSpeed = Range.clip(
+                DashboardConfig.targetFlywheelTicksPerSecond, 0.0, maximumFlywheelSpeed);
+        applyDashboardPidf();
         driveTank();
 
         boolean shooterTogglePressed = gamepad2.x;
@@ -92,6 +122,7 @@ public class TankShooterTeleOp extends OpMode {
                     maximumFlywheelSpeed,
                     targetFlywheelSpeed
                             + RobotTuning.FLYWHEEL_TARGET_ADJUSTMENT_TICKS_PER_SECOND);
+            DashboardConfig.targetFlywheelTicksPerSecond = targetFlywheelSpeed;
             flywheelInReadyRangeSinceNanos = 0L;
         }
         previousTargetIncrease = targetIncreasePressed;
@@ -102,6 +133,7 @@ public class TankShooterTeleOp extends OpMode {
                     0.0,
                     targetFlywheelSpeed
                             - RobotTuning.FLYWHEEL_TARGET_ADJUSTMENT_TICKS_PER_SECOND);
+            DashboardConfig.targetFlywheelTicksPerSecond = targetFlywheelSpeed;
             flywheelInReadyRangeSinceNanos = 0L;
         }
         previousTargetDecrease = targetDecreasePressed;
@@ -113,6 +145,13 @@ public class TankShooterTeleOp extends OpMode {
         previousTargetSave = saveTargetPressed;
 
         double measuredFlywheelSpeed = updateFlywheel();
+        long sampleNanos = System.nanoTime();
+        double sampleSeconds = previousVelocitySampleNanos == 0L ? 0.0
+                : (sampleNanos - previousVelocitySampleNanos) / 1_000_000_000.0;
+        double flywheelAcceleration = sampleSeconds > 0.0
+                ? (measuredFlywheelSpeed - previousFlywheelVelocity) / sampleSeconds : 0.0;
+        previousFlywheelVelocity = measuredFlywheelSpeed;
+        previousVelocitySampleNanos = sampleNanos;
         boolean flywheelReady = isFlywheelReady(measuredFlywheelSpeed);
         runIntakeAndTransfer(flywheelReady);
         updateWedgePosition();
@@ -124,6 +163,10 @@ public class TankShooterTeleOp extends OpMode {
         telemetry.addData("Flywheel measured (ticks/s)", "%.0f", measuredFlywheelSpeed);
         telemetry.addData("Flywheel error (ticks/s)", "%.0f",
                 targetFlywheelSpeed - measuredFlywheelSpeed);
+        telemetry.addData("Flywheel acceleration (ticks/s^2)", "%.0f", flywheelAcceleration);
+        telemetry.addData("Target velocity", targetFlywheelSpeed);
+        telemetry.addData("Measured velocity", measuredFlywheelSpeed);
+        telemetry.addData("Velocity error", targetFlywheelSpeed - measuredFlywheelSpeed);
         telemetry.addData("Flywheel ready", flywheelReady
                 ? "READY" : (flywheelEnabled ? "WAITING FOR SPEED" : "OFF"));
         telemetry.addData("Intake power", "%.2f", intake.getPower());
@@ -136,8 +179,8 @@ public class TankShooterTeleOp extends OpMode {
     private void driveTank() {
         double leftPower = applyDeadzone(-gamepad1.left_stick_y);
         double rightPower = applyDeadzone(-gamepad1.right_stick_y);
-        leftDriver.setPower(Range.clip(leftPower, -1.0, 1.0));
-        rightDriver.setPower(Range.clip(rightPower, -1.0, 1.0));
+        leftDriver.setPower(Range.clip(leftPower * DashboardConfig.driveSpeedMultiplier, -1.0, 1.0));
+        rightDriver.setPower(Range.clip(rightPower * DashboardConfig.driveSpeedMultiplier, -1.0, 1.0));
     }
 
     private double updateFlywheel() {
@@ -156,9 +199,8 @@ public class TankShooterTeleOp extends OpMode {
             return false;
         }
 
-        double speedTolerance = Math.max(
-                targetFlywheelSpeed * RobotTuning.READY_TOLERANCE_FRACTION,
-                RobotTuning.MINIMUM_READY_TOLERANCE_TICKS_PER_SECOND);
+        double speedTolerance = Math.max(0.0,
+                DashboardConfig.flywheelReadyToleranceTicksPerSecond);
         boolean withinTolerance = Math.abs(targetFlywheelSpeed - measuredSpeed) <= speedTolerance;
         if (!withinTolerance) {
             flywheelInReadyRangeSinceNanos = 0L;
@@ -170,21 +212,23 @@ public class TankShooterTeleOp extends OpMode {
         }
 
         long stableNanos = System.nanoTime() - flywheelInReadyRangeSinceNanos;
-        return stableNanos >= RobotTuning.READY_STABLE_TIME_MILLISECONDS * 1_000_000L;
+        return stableNanos >= Math.max(0.0, DashboardConfig.flywheelReadyDwellMilliseconds)
+                * 1_000_000.0;
     }
 
     private void runIntakeAndTransfer(boolean flywheelReady) {
         // Initial baseline: trigger difference gives proportional intake control in either direction.
         // Full trigger power is the starting point; reduce it after testing actual ball flow if needed.
-        intake.setPower(Range.clip(gamepad2.right_trigger - gamepad2.left_trigger, -1.0, 1.0));
+        intake.setPower(Range.clip((gamepad2.right_trigger - gamepad2.left_trigger)
+                * DashboardConfig.intakePower, -1.0, 1.0));
 
         // Initial baseline: full CR-servo power feeds quickly. Adjust transfer power after testing
         // actual ball flow; forward feed is gated until flywheel speed is stable and reverse remains
         // available to clear a jam.
         if (gamepad2.b) {
-            transfer.setPower(-1.0);
+            transfer.setPower(-Math.abs(DashboardConfig.transferPower));
         } else if (gamepad2.a && flywheelReady) {
-            transfer.setPower(1.0);
+            transfer.setPower(Math.abs(DashboardConfig.transferPower));
         } else {
             transfer.setPower(0.0);
         }
@@ -194,9 +238,9 @@ public class TankShooterTeleOp extends OpMode {
         // These button-to-position assignments are baseline assumptions; swap the values if the
         // linkage moves opposite to the labels on the actual robot.
         if (gamepad2.left_bumper) {
-            wedgeServo.setPosition(RobotTuning.WEDGE_DOWN_POSITION);
+            wedgeServo.setPosition(Range.clip(DashboardConfig.wedgeDownPosition, 0.0, 1.0));
         } else if (gamepad2.right_bumper) {
-            wedgeServo.setPosition(RobotTuning.WEDGE_UP_POSITION);
+            wedgeServo.setPosition(Range.clip(DashboardConfig.wedgeUpPosition, 0.0, 1.0));
         }
     }
 
@@ -204,13 +248,18 @@ public class TankShooterTeleOp extends OpMode {
         return Math.abs(stickValue) < RobotTuning.DRIVE_STICK_DEADZONE ? 0.0 : stickValue;
     }
 
-    private void applySavedFlywheelPidf(Context context) {
-        double[] savedPidf = RobotTuning.loadVelocityPidf(context);
-        if (savedPidf != null) {
-            flywheel.setVelocityPIDFCoefficients(
-                    savedPidf[0], savedPidf[1], savedPidf[2], savedPidf[3]);
+    private void applyDashboardPidf() {
+        if (!DashboardConfig.useCustomFlywheelPidf) return;
+        if (DashboardConfig.flywheelP != lastAppliedP || DashboardConfig.flywheelI != lastAppliedI
+                || DashboardConfig.flywheelD != lastAppliedD || DashboardConfig.flywheelF != lastAppliedF) {
+            flywheel.setVelocityPIDFCoefficients(DashboardConfig.flywheelP, DashboardConfig.flywheelI,
+                    DashboardConfig.flywheelD, DashboardConfig.flywheelF);
+            lastAppliedP = DashboardConfig.flywheelP;
+            lastAppliedI = DashboardConfig.flywheelI;
+            lastAppliedD = DashboardConfig.flywheelD;
+            lastAppliedF = DashboardConfig.flywheelF;
+            RobotTuning.saveVelocityPidf(hardwareMap.appContext, lastAppliedP, lastAppliedI, lastAppliedD, lastAppliedF);
         }
-        // With no saved tune, the selected motor type's FTC/Hub velocity coefficients stay active.
     }
 
     @Override
