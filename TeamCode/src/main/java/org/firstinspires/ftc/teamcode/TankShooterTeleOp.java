@@ -99,7 +99,7 @@ public class TankShooterTeleOp extends OpMode {
         telemetry.addLine("Initialized: Tank Shooter TeleOp");
         telemetry.addLine("Drive: gamepad 1 left/right sticks (tank)");
         telemetry.addLine("Shooter: gamepad 2 X toggles; D-pad adjusts target; Y saves target");
-        telemetry.addLine("Feed: hold gamepad 2 A; B reverses transfer");
+        telemetry.addLine("Feed: hold gamepad 2 right bumper; B reverses transfer");
         telemetry.addLine("Intake: gamepad 2 triggers");
         // telemetry.addLine("Intake: gamepad 2 triggers; wedge: LB down, RB up"); // wedge servo disabled
         telemetry.addData("Flywheel target (ticks/s)", "%.0f", targetFlywheelSpeed);
@@ -268,11 +268,11 @@ public class TankShooterTeleOp extends OpMode {
                 * DashboardConfig.intakePower, -1.0, 1.0));
 
         // Initial baseline: full CR-servo power feeds quickly. Adjust transfer power after testing
-        // actual ball flow. Forward feed runs only while A is held (no flywheel speed gate);
+        // actual ball flow. Forward feed runs only while right bumper is held (no flywheel speed gate);
         // B reverses to clear a jam.
         if (gamepad2.b) {
             safe.setPower(transfer, -Math.abs(DashboardConfig.transferPower));
-        } else if (gamepad2.a) {
+        } else if (gamepad2.right_bumper) {
             safe.setPower(transfer, Math.abs(DashboardConfig.transferPower));
         } else {
             safe.setPower(transfer, 0.0);

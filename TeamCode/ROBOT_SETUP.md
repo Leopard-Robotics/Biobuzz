@@ -19,7 +19,7 @@ Select the actual motor model for each motor in the Robot Configuration. The fly
 - **Gamepad 2 X:** toggle the flywheel on or off.
 - **Gamepad 2 D-pad up/down:** adjust flywheel target by 50 ticks/second per press.
 - **Gamepad 2 Y:** save the current target speed on the Robot Controller.
-- **Gamepad 2 A:** feed forward only after measured flywheel speed stays within the ready window.
+- **Gamepad 2 right bumper:** hold to feed forward (runs whether or not the flywheel is up to speed).
 - **Gamepad 2 B:** reverse the transfer to clear a jam.
 - **Gamepad 2 right/left trigger:** intake forward/reverse.
 - ~~**Gamepad 2 right/left bumper:** wedge up/down.~~ (wedge disabled for now)
