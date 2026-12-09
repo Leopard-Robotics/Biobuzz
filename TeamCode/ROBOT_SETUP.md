@@ -9,7 +9,7 @@ The FTC hardware configuration is stored on the Robot Controller/Control Hub, no
 | `flywheel` | DC Motor | Shooter flywheel motor with a working encoder |
 | `intake` | DC Motor | Intake motor |
 | `transfer` | CR Servo | Ball transfer |
-| `wedge_servo` | Standard Servo | Up/down wedge |
+| ~~`wedge_servo`~~ | Standard Servo | Up/down wedge (disabled in code for now; not needed in the config) |
 
 Select the actual motor model for each motor in the Robot Configuration. The flywheel target is in encoder ticks per second, so velocity control depends on the flywheel motor type and encoder being configured correctly. The source uses `left_driver` reversed and the other motors forward as its initial wiring assumption. Verify drive and mechanism direction with the robot safely raised or mechanisms clear before running at full speed.
 
@@ -22,7 +22,7 @@ Select the actual motor model for each motor in the Robot Configuration. The fly
 - **Gamepad 2 A:** feed forward only after measured flywheel speed stays within the ready window.
 - **Gamepad 2 B:** reverse the transfer to clear a jam.
 - **Gamepad 2 right/left trigger:** intake forward/reverse.
-- **Gamepad 2 right/left bumper:** wedge up/down.
+- ~~**Gamepad 2 right/left bumper:** wedge up/down.~~ (wedge disabled for now)
 
 The initial target is 1800 ticks/second, the ready window is 5% of target (with a 25 ticks/second minimum), and speed must remain in that window for 250 ms before feeding. These are starting values; tune them with the real flywheel, game element, and shooting position. Use the telemetry target, measured speed, error, and readiness indicators while testing.
 
@@ -53,6 +53,6 @@ Open the **Config** view and select **DashboardConfig**. Changes are read while 
 - `flywheelReadyToleranceTicksPerSecond`, `flywheelReadyDwellMilliseconds`: feed readiness window and required stable time.
 - `driveSpeedMultiplier`: scales both drive motors.
 - `intakePower`, `transferPower`: scale existing gamepad-operated mechanisms.
-- `wedgeDownPosition`, `wedgeUpPosition`: servo positions, clipped to the legal 0–1 range.
+- ~~`wedgeDownPosition`, `wedgeUpPosition`: servo positions, clipped to the legal 0–1 range.~~ (wedge disabled for now)
 
 Only tune on a secured robot with the mechanism area clear. Dashboard access and graphing were verified from the SDK integration and compilation; actual motor response and shot performance still need testing on the robot.

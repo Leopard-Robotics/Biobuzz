@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.Servo;
+// import com.qualcomm.robotcore.hardware.Servo; // wedge servo disabled
 import com.qualcomm.robotcore.util.Range;
 
 /**
@@ -16,12 +16,13 @@ import com.qualcomm.robotcore.util.Range;
  */
 @TeleOp(name = "Tank Shooter TeleOp", group = "Competition")
 public class TankShooterTeleOp extends OpMode {
+    private SafeHardware safe;
     private DcMotor leftDriver;
     private DcMotor rightDriver;
     private DcMotor intake;
     private DcMotorEx flywheel;
     private CRServo transfer;
-    private Servo wedgeServo;
+    // private Servo wedgeServo; // wedge servo disabled
 
     private double maximumFlywheelSpeed;
     private double targetFlywheelSpeed;
@@ -36,53 +37,83 @@ public class TankShooterTeleOp extends OpMode {
 
     @Override
     public void init() {
-        telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
-        leftDriver = hardwareMap.get(DcMotor.class, RobotTuning.LEFT_DRIVER_NAME);
-        rightDriver = hardwareMap.get(DcMotor.class, RobotTuning.RIGHT_DRIVER_NAME);
-        flywheel = hardwareMap.get(DcMotorEx.class, RobotTuning.FLYWHEEL_NAME);
-        intake = hardwareMap.get(DcMotor.class, RobotTuning.INTAKE_NAME);
-        transfer = hardwareMap.get(CRServo.class, RobotTuning.TRANSFER_NAME);
-        wedgeServo = hardwareMap.get(Servo.class, RobotTuning.WEDGE_SERVO_NAME);
+        safe = new SafeHardware(hardwareMap);
+        try {
+            telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
+        } catch (Exception e) {
+            safe.report("Dashboard telemetry", e);
+        }
+        try {
+            initHardware();
+        } catch (Exception e) {
+            safe.report("init", e);
+        }
+        safe.addErrorsToTelemetry(telemetry);
+        telemetry.update();
+    }
+
+    private void initHardware() {
+        leftDriver = safe.get(DcMotor.class, RobotTuning.LEFT_DRIVER_NAME);
+        rightDriver = safe.get(DcMotor.class, RobotTuning.RIGHT_DRIVER_NAME);
+        flywheel = safe.get(DcMotorEx.class, RobotTuning.FLYWHEEL_NAME);
+        intake = safe.get(DcMotor.class, RobotTuning.INTAKE_NAME);
+        transfer = safe.get(CRServo.class, RobotTuning.TRANSFER_NAME);
+        // wedgeServo = hardwareMap.get(Servo.class, RobotTuning.WEDGE_SERVO_NAME); // wedge servo disabled
 
         // Initial baseline: reverse the left side, as in a standard mirrored tank drivetrain.
         // If the robot drives backward when both sticks are pushed forward, change this direction.
-        leftDriver.setDirection(DcMotor.Direction.REVERSE);
-        rightDriver.setDirection(DcMotor.Direction.FORWARD);
+        safe.setDirection(leftDriver, DcMotor.Direction.REVERSE);
+        safe.setDirection(rightDriver, DcMotor.Direction.FORWARD);
         // Initial baseline assumption: intake, flywheel, and transfer wiring is forward-facing.
         // Reverse an individual direction if its gamepad control runs the mechanism backward.
-        intake.setDirection(DcMotor.Direction.FORWARD);
-        flywheel.setDirection(DcMotor.Direction.FORWARD);
-        transfer.setDirection(DcMotor.Direction.FORWARD);
+        safe.setDirection(intake, DcMotor.Direction.FORWARD);
+        safe.setDirection(flywheel, DcMotor.Direction.FORWARD);
+        safe.setDirection(transfer, DcMotor.Direction.FORWARD);
 
-        leftDriver.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        rightDriver.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        transfer.setPower(0.0);
+        safe.setZeroPowerBehavior(leftDriver, DcMotor.ZeroPowerBehavior.BRAKE);
+        safe.setZeroPowerBehavior(rightDriver, DcMotor.ZeroPowerBehavior.BRAKE);
+        safe.setZeroPowerBehavior(intake, DcMotor.ZeroPowerBehavior.BRAKE);
+        safe.setZeroPowerBehavior(flywheel, DcMotor.ZeroPowerBehavior.FLOAT);
+        safe.setMode(flywheel, DcMotor.RunMode.RUN_USING_ENCODER);
+        safe.setPower(transfer, 0.0);
 
-        maximumFlywheelSpeed = RobotTuning.getMaximumFlywheelTicksPerSecond(flywheel);
-        targetFlywheelSpeed = RobotTuning.loadTargetSpeed(
-                hardwareMap.appContext, maximumFlywheelSpeed);
+        maximumFlywheelSpeed = safe.read("flywheel max speed",
+                RobotTuning.getMaximumFlywheelTicksPerSecond(null),
+                () -> RobotTuning.getMaximumFlywheelTicksPerSecond(flywheel));
+        targetFlywheelSpeed = safe.read("load saved target speed",
+                Math.min(RobotTuning.DEFAULT_FLYWHEEL_TARGET_TICKS_PER_SECOND, maximumFlywheelSpeed),
+                () -> RobotTuning.loadTargetSpeed(hardwareMap.appContext, maximumFlywheelSpeed));
         DashboardConfig.targetFlywheelTicksPerSecond = targetFlywheelSpeed;
         // Flywheel speed uses the Hub's built-in velocity control (setVelocity) with the
         // default PIDF for the motor type selected in the Robot Configuration. No tuning needed.
 
-        // Initial baseline: start with the wedge down to keep it in a predictable state at init.
-        wedgeServo.setPosition(RobotTuning.WEDGE_DOWN_POSITION);
+        // Wedge servo disabled for now.
+        // // Initial baseline: start with the wedge down to keep it in a predictable state at init.
+        // wedgeServo.setPosition(RobotTuning.WEDGE_DOWN_POSITION);
 
         telemetry.addLine("Initialized: Tank Shooter TeleOp");
         telemetry.addLine("Drive: gamepad 1 left/right sticks (tank)");
         telemetry.addLine("Shooter: gamepad 2 X toggles; D-pad adjusts target; Y saves target");
         telemetry.addLine("Feed: gamepad 2 A when ready; B reverses transfer");
-        telemetry.addLine("Intake: gamepad 2 triggers; wedge: LB down, RB up");
+        telemetry.addLine("Intake: gamepad 2 triggers");
+        // telemetry.addLine("Intake: gamepad 2 triggers; wedge: LB down, RB up"); // wedge servo disabled
         telemetry.addData("Flywheel target (ticks/s)", "%.0f", targetFlywheelSpeed);
         telemetry.addData("Flywheel max from motor type (ticks/s)", "%.0f", maximumFlywheelSpeed);
-        telemetry.update();
     }
 
     @Override
     public void loop() {
+        try {
+            runLoop();
+        } catch (Exception e) {
+            // Last-resort catch so an unexpected error is shown instead of stopping the robot.
+            safe.report("loop", e);
+        }
+        safe.addErrorsToTelemetry(telemetry);
+        telemetry.update();
+    }
+
+    private void runLoop() {
         targetFlywheelSpeed = Range.clip(
                 DashboardConfig.targetFlywheelTicksPerSecond, 0.0, maximumFlywheelSpeed);
         driveTank();
@@ -118,7 +149,8 @@ public class TankShooterTeleOp extends OpMode {
 
         boolean saveTargetPressed = gamepad2.y;
         if (saveTargetPressed && !previousTargetSave) {
-            RobotTuning.saveTargetSpeed(hardwareMap.appContext, targetFlywheelSpeed);
+            safe.run("save target speed",
+                    () -> RobotTuning.saveTargetSpeed(hardwareMap.appContext, targetFlywheelSpeed));
         }
         previousTargetSave = saveTargetPressed;
 
@@ -132,10 +164,10 @@ public class TankShooterTeleOp extends OpMode {
         previousVelocitySampleNanos = sampleNanos;
         boolean flywheelReady = isFlywheelReady(measuredFlywheelSpeed);
         runIntakeAndTransfer(flywheelReady);
-        updateWedgePosition();
+        // updateWedgePosition(); // wedge servo disabled
 
         telemetry.addData("Drive power", "left %.2f | right %.2f",
-                leftDriver.getPower(), rightDriver.getPower());
+                safe.getPower(leftDriver), safe.getPower(rightDriver));
         telemetry.addData("Flywheel enabled", flywheelEnabled);
         telemetry.addData("Flywheel target (ticks/s)", "%.0f", targetFlywheelSpeed);
         telemetry.addData("Flywheel measured (ticks/s)", "%.0f", measuredFlywheelSpeed);
@@ -147,28 +179,27 @@ public class TankShooterTeleOp extends OpMode {
         telemetry.addData("Velocity error", targetFlywheelSpeed - measuredFlywheelSpeed);
         telemetry.addData("Flywheel ready", flywheelReady
                 ? "READY" : (flywheelEnabled ? "WAITING FOR SPEED" : "OFF"));
-        telemetry.addData("Intake power", "%.2f", intake.getPower());
-        telemetry.addData("Transfer power", "%.2f", transfer.getPower());
-        telemetry.addData("Wedge position", "%.2f", wedgeServo.getPosition());
+        telemetry.addData("Intake power", "%.2f", safe.getPower(intake));
+        telemetry.addData("Transfer power", "%.2f", safe.getPower(transfer));
+        // telemetry.addData("Wedge position", "%.2f", wedgeServo.getPosition()); // wedge servo disabled
         telemetry.addLine("Press gamepad 2 Y to save the target speed across Robot Controller restarts.");
-        telemetry.update();
     }
 
     private void driveTank() {
         double leftPower = applyDeadzone(-gamepad1.left_stick_y);
         double rightPower = applyDeadzone(-gamepad1.right_stick_y);
-        leftDriver.setPower(Range.clip(leftPower * DashboardConfig.driveSpeedMultiplier, -1.0, 1.0));
-        rightDriver.setPower(Range.clip(rightPower * DashboardConfig.driveSpeedMultiplier, -1.0, 1.0));
+        safe.setPower(leftDriver, Range.clip(leftPower * DashboardConfig.driveSpeedMultiplier, -1.0, 1.0));
+        safe.setPower(rightDriver, Range.clip(rightPower * DashboardConfig.driveSpeedMultiplier, -1.0, 1.0));
     }
 
     private double updateFlywheel() {
         if (flywheelEnabled && targetFlywheelSpeed > 0.0) {
-            flywheel.setVelocity(targetFlywheelSpeed);
-            return flywheel.getVelocity();
+            safe.setVelocity(flywheel, targetFlywheelSpeed);
+            return safe.getVelocity(flywheel);
         }
 
-        flywheel.setPower(0.0);
-        return flywheel.getVelocity();
+        safe.setPower(flywheel, 0.0);
+        return safe.getVelocity(flywheel);
     }
 
     private boolean isFlywheelReady(double measuredSpeed) {
@@ -197,30 +228,31 @@ public class TankShooterTeleOp extends OpMode {
     private void runIntakeAndTransfer(boolean flywheelReady) {
         // Initial baseline: trigger difference gives proportional intake control in either direction.
         // Full trigger power is the starting point; reduce it after testing actual ball flow if needed.
-        intake.setPower(Range.clip((gamepad2.right_trigger - gamepad2.left_trigger)
+        safe.setPower(intake, Range.clip((gamepad2.right_trigger - gamepad2.left_trigger)
                 * DashboardConfig.intakePower, -1.0, 1.0));
 
         // Initial baseline: full CR-servo power feeds quickly. Adjust transfer power after testing
         // actual ball flow; forward feed is gated until flywheel speed is stable and reverse remains
         // available to clear a jam.
         if (gamepad2.b) {
-            transfer.setPower(-Math.abs(DashboardConfig.transferPower));
+            safe.setPower(transfer, -Math.abs(DashboardConfig.transferPower));
         } else if (gamepad2.a && flywheelReady) {
-            transfer.setPower(Math.abs(DashboardConfig.transferPower));
+            safe.setPower(transfer, Math.abs(DashboardConfig.transferPower));
         } else {
-            transfer.setPower(0.0);
+            safe.setPower(transfer, 0.0);
         }
     }
 
-    private void updateWedgePosition() {
-        // These button-to-position assignments are baseline assumptions; swap the values if the
-        // linkage moves opposite to the labels on the actual robot.
-        if (gamepad2.left_bumper) {
-            wedgeServo.setPosition(Range.clip(DashboardConfig.wedgeDownPosition, 0.0, 1.0));
-        } else if (gamepad2.right_bumper) {
-            wedgeServo.setPosition(Range.clip(DashboardConfig.wedgeUpPosition, 0.0, 1.0));
-        }
-    }
+    // Wedge servo disabled for now.
+    // private void updateWedgePosition() {
+    //     // These button-to-position assignments are baseline assumptions; swap the values if the
+    //     // linkage moves opposite to the labels on the actual robot.
+    //     if (gamepad2.left_bumper) {
+    //         wedgeServo.setPosition(Range.clip(DashboardConfig.wedgeDownPosition, 0.0, 1.0));
+    //     } else if (gamepad2.right_bumper) {
+    //         wedgeServo.setPosition(Range.clip(DashboardConfig.wedgeUpPosition, 0.0, 1.0));
+    //     }
+    // }
 
     private double applyDeadzone(double stickValue) {
         return Math.abs(stickValue) < RobotTuning.DRIVE_STICK_DEADZONE ? 0.0 : stickValue;
@@ -228,20 +260,11 @@ public class TankShooterTeleOp extends OpMode {
 
     @Override
     public void stop() {
-        if (leftDriver != null) {
-            leftDriver.setPower(0.0);
-        }
-        if (rightDriver != null) {
-            rightDriver.setPower(0.0);
-        }
-        if (flywheel != null) {
-            flywheel.setPower(0.0);
-        }
-        if (intake != null) {
-            intake.setPower(0.0);
-        }
-        if (transfer != null) {
-            transfer.setPower(0.0);
-        }
+        if (safe == null) return;
+        safe.setPower(leftDriver, 0.0);
+        safe.setPower(rightDriver, 0.0);
+        safe.setPower(flywheel, 0.0);
+        safe.setPower(intake, 0.0);
+        safe.setPower(transfer, 0.0);
     }
 }

@@ -27,6 +27,7 @@ public class ShooterVelocityTuner extends OpMode {
     public static double TRANSFER_POWER = 1.0;
     public static double INTAKE_POWER = 1.0;
 
+    private SafeHardware safe;
     private DcMotorEx flywheel;
     private DcMotor intake;
     private CRServo transfer;
@@ -43,54 +44,82 @@ public class ShooterVelocityTuner extends OpMode {
 
     @Override
     public void init() {
-        dashboard = FtcDashboard.getInstance();
-        flywheel = hardwareMap.get(DcMotorEx.class, RobotTuning.FLYWHEEL_NAME);
-        intake = hardwareMap.get(DcMotor.class, RobotTuning.INTAKE_NAME);
-        transfer = hardwareMap.get(CRServo.class, RobotTuning.TRANSFER_NAME);
+        safe = new SafeHardware(hardwareMap);
+        try {
+            initHardware();
+        } catch (Exception e) {
+            safe.report("init", e);
+        }
+        safe.addErrorsToTelemetry(telemetry);
+        telemetry.update();
+    }
+
+    private void initHardware() {
+        try {
+            dashboard = FtcDashboard.getInstance();
+        } catch (Exception e) {
+            safe.report("Dashboard", e);
+        }
+        flywheel = safe.get(DcMotorEx.class, RobotTuning.FLYWHEEL_NAME);
+        intake = safe.get(DcMotor.class, RobotTuning.INTAKE_NAME);
+        transfer = safe.get(CRServo.class, RobotTuning.TRANSFER_NAME);
 
         // Keep these directions the same as in TankShooterTeleOp.
-        flywheel.setDirection(DcMotor.Direction.FORWARD);
-        intake.setDirection(DcMotor.Direction.FORWARD);
-        transfer.setDirection(DcMotor.Direction.FORWARD);
+        safe.setDirection(flywheel, DcMotor.Direction.FORWARD);
+        safe.setDirection(intake, DcMotor.Direction.FORWARD);
+        safe.setDirection(transfer, DcMotor.Direction.FORWARD);
 
-        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
-        intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        safe.setZeroPowerBehavior(flywheel, DcMotor.ZeroPowerBehavior.FLOAT);
+        safe.setMode(flywheel, DcMotor.RunMode.RUN_USING_ENCODER);
+        safe.setZeroPowerBehavior(intake, DcMotor.ZeroPowerBehavior.BRAKE);
 
-        maximumFlywheelSpeed = RobotTuning.getMaximumFlywheelTicksPerSecond(flywheel);
-        TARGET_TICKS_PER_SECOND = RobotTuning.loadTargetSpeed(
-                hardwareMap.appContext, maximumFlywheelSpeed);
+        maximumFlywheelSpeed = safe.read("flywheel max speed",
+                RobotTuning.getMaximumFlywheelTicksPerSecond(null),
+                () -> RobotTuning.getMaximumFlywheelTicksPerSecond(flywheel));
+        TARGET_TICKS_PER_SECOND = safe.read("load saved target speed",
+                Math.min(RobotTuning.DEFAULT_FLYWHEEL_TARGET_TICKS_PER_SECOND, maximumFlywheelSpeed),
+                () -> RobotTuning.loadTargetSpeed(hardwareMap.appContext, maximumFlywheelSpeed));
 
         telemetry.addLine("Shooter Velocity Tuner ready. Secure the robot and keep hands clear.");
         telemetry.addLine("Dashboard: 192.168.43.1:8080/dash  (Config + Graph tabs)");
         telemetry.addLine("RB flywheel | D-pad ±50 | A feed | B reverse | triggers intake | Y save");
         telemetry.addData("Starting target (ticks/s)", "%.0f", TARGET_TICKS_PER_SECOND);
         telemetry.addData("Motor-type max (ticks/s)", "%.0f", maximumFlywheelSpeed);
-        telemetry.update();
     }
 
     @Override
     public void loop() {
+        try {
+            runLoop();
+        } catch (Exception e) {
+            // Last-resort catch so an unexpected error is shown instead of stopping the robot.
+            safe.report("loop", e);
+        }
+        safe.addErrorsToTelemetry(telemetry);
+        telemetry.update();
+    }
+
+    private void runLoop() {
         handleButtons();
         double target = Range.clip(TARGET_TICKS_PER_SECOND, 0.0, maximumFlywheelSpeed);
 
         if (flywheelEnabled && target > 0.0) {
-            flywheel.setVelocity(target);
+            safe.setVelocity(flywheel, target);
         } else {
-            flywheel.setPower(0.0);
+            safe.setPower(flywheel, 0.0);
         }
-        double measured = flywheel.getVelocity();
+        double measured = safe.getVelocity(flywheel);
         boolean ready = isReady(target, measured);
 
-        intake.setPower(Range.clip(
+        safe.setPower(intake, Range.clip(
                 (gamepad1.right_trigger - gamepad1.left_trigger) * INTAKE_POWER, -1.0, 1.0));
         if (gamepad1.b) {
-            transfer.setPower(-Math.abs(TRANSFER_POWER));
+            safe.setPower(transfer, -Math.abs(TRANSFER_POWER));
         } else if (gamepad1.a) {
             // Feeds even if not ready, so you can see how speed recovers between shots.
-            transfer.setPower(Math.abs(TRANSFER_POWER));
+            safe.setPower(transfer, Math.abs(TRANSFER_POWER));
         } else {
-            transfer.setPower(0.0);
+            safe.setPower(transfer, 0.0);
         }
 
         double shownTarget = flywheelEnabled ? target : 0.0;
@@ -103,7 +132,9 @@ public class ShooterVelocityTuner extends OpMode {
         packet.put("measured RPM", RobotTuning.ticksPerSecondToRpm(measured));
         packet.put("ready", ready ? 1 : 0);
         packet.put("feeding", gamepad1.a ? 1 : 0);
-        dashboard.sendTelemetryPacket(packet);
+        if (dashboard != null) {
+            safe.run("send Dashboard packet", () -> dashboard.sendTelemetryPacket(packet));
+        }
 
         telemetry.addData("Flywheel", flywheelEnabled ? "ON" : "OFF");
         telemetry.addData("Target", "%.0f ticks/s (%.0f RPM)",
@@ -113,7 +144,6 @@ public class ShooterVelocityTuner extends OpMode {
         telemetry.addData("Error", "%.0f ticks/s", shownTarget - measured);
         telemetry.addData("Status", ready ? "READY" : (flywheelEnabled ? "SPINNING UP" : "OFF"));
         telemetry.addData("Saved", lastSaveMessage);
-        telemetry.update();
     }
 
     private void handleButtons() {
@@ -141,8 +171,12 @@ public class ShooterVelocityTuner extends OpMode {
         boolean save = gamepad1.y;
         if (save && !previousSave) {
             double target = Range.clip(TARGET_TICKS_PER_SECOND, 0.0, maximumFlywheelSpeed);
-            RobotTuning.saveTargetSpeed(hardwareMap.appContext, target);
-            lastSaveMessage = String.format("%.0f ticks/s", target);
+            if (safe.run("save target speed",
+                    () -> RobotTuning.saveTargetSpeed(hardwareMap.appContext, target))) {
+                lastSaveMessage = String.format("%.0f ticks/s", target);
+            } else {
+                lastSaveMessage = "SAVE FAILED (see errors)";
+            }
         }
         previousSave = save;
     }
@@ -162,8 +196,9 @@ public class ShooterVelocityTuner extends OpMode {
 
     @Override
     public void stop() {
-        if (flywheel != null) flywheel.setPower(0.0);
-        if (intake != null) intake.setPower(0.0);
-        if (transfer != null) transfer.setPower(0.0);
+        if (safe == null) return;
+        safe.setPower(flywheel, 0.0);
+        safe.setPower(intake, 0.0);
+        safe.setPower(transfer, 0.0);
     }
 }

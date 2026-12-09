@@ -24,6 +24,7 @@ public class DashboardConfig {
     public static double intakePower = 1.0;
     public static double transferPower = 1.0;
 
-    public static double wedgeDownPosition = RobotTuning.WEDGE_DOWN_POSITION;
-    public static double wedgeUpPosition = RobotTuning.WEDGE_UP_POSITION;
+    // Wedge servo disabled for now.
+    // public static double wedgeDownPosition = RobotTuning.WEDGE_DOWN_POSITION;
+    // public static double wedgeUpPosition = RobotTuning.WEDGE_UP_POSITION;
 }

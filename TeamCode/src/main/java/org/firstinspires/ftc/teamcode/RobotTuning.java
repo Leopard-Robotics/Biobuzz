@@ -14,7 +14,7 @@ final class RobotTuning {
     static final String FLYWHEEL_NAME = "flywheel";
     static final String INTAKE_NAME = "intake";
     static final String TRANSFER_NAME = "transfer";
-    static final String WEDGE_SERVO_NAME = "wedge_servo";
+    // static final String WEDGE_SERVO_NAME = "wedge_servo"; // wedge servo disabled
 
     // Flywheel is a REV HD Hex Motor with no gearbox (1:1): 28 encoder ticks per motor revolution,
     // about 6000 RPM free speed (~2800 ticks/s).
@@ -37,10 +37,11 @@ final class RobotTuning {
     static final double MINIMUM_READY_TOLERANCE_TICKS_PER_SECOND = 25.0;
     static final long READY_STABLE_TIME_MILLISECONDS = 25L;
 
-    // Initial baseline: these normalized positions avoid commanding hard servo endpoints.
-    // Adjust to the real wedge linkage so both positions clear the mechanism without binding.
-    static final double WEDGE_DOWN_POSITION = 0.15;
-    static final double WEDGE_UP_POSITION = 0.85;
+    // Wedge servo disabled for now.
+    // // Initial baseline: these normalized positions avoid commanding hard servo endpoints.
+    // // Adjust to the real wedge linkage so both positions clear the mechanism without binding.
+    // static final double WEDGE_DOWN_POSITION = 0.15;
+    // static final double WEDGE_UP_POSITION = 0.85;
 
     // Initial baseline: small stick values are ignored to prevent drive creep from controller drift.
     static final double DRIVE_STICK_DEADZONE = 0.05;
@@ -56,6 +57,9 @@ final class RobotTuning {
     }
 
     static double getMaximumFlywheelTicksPerSecond(DcMotorEx flywheel) {
+        if (flywheel == null) {
+            return FALLBACK_MAXIMUM_FLYWHEEL_TICKS_PER_SECOND;
+        }
         double configuredMaximum = flywheel.getMotorType().getAchieveableMaxTicksPerSecond();
         return configuredMaximum > 0.0
                 ? configuredMaximum
