@@ -94,7 +94,7 @@ public class TankShooterTeleOp extends OpMode {
         telemetry.addLine("Initialized: Tank Shooter TeleOp");
         telemetry.addLine("Drive: gamepad 1 left/right sticks (tank)");
         telemetry.addLine("Shooter: gamepad 2 X toggles; D-pad adjusts target; Y saves target");
-        telemetry.addLine("Feed: gamepad 2 A when ready; B reverses transfer");
+        telemetry.addLine("Feed: hold gamepad 2 A; B reverses transfer");
         telemetry.addLine("Intake: gamepad 2 triggers");
         // telemetry.addLine("Intake: gamepad 2 triggers; wedge: LB down, RB up"); // wedge servo disabled
         telemetry.addData("Flywheel target (ticks/s)", "%.0f", targetFlywheelSpeed);
@@ -163,7 +163,7 @@ public class TankShooterTeleOp extends OpMode {
         previousFlywheelVelocity = measuredFlywheelSpeed;
         previousVelocitySampleNanos = sampleNanos;
         boolean flywheelReady = isFlywheelReady(measuredFlywheelSpeed);
-        runIntakeAndTransfer(flywheelReady);
+        runIntakeAndTransfer();
         // updateWedgePosition(); // wedge servo disabled
 
         telemetry.addData("Drive power", "left %.2f | right %.2f",
@@ -225,18 +225,18 @@ public class TankShooterTeleOp extends OpMode {
                 * 1_000_000.0;
     }
 
-    private void runIntakeAndTransfer(boolean flywheelReady) {
+    private void runIntakeAndTransfer() {
         // Initial baseline: trigger difference gives proportional intake control in either direction.
         // Full trigger power is the starting point; reduce it after testing actual ball flow if needed.
         safe.setPower(intake, Range.clip((gamepad2.right_trigger - gamepad2.left_trigger)
                 * DashboardConfig.intakePower, -1.0, 1.0));
 
         // Initial baseline: full CR-servo power feeds quickly. Adjust transfer power after testing
-        // actual ball flow; forward feed is gated until flywheel speed is stable and reverse remains
-        // available to clear a jam.
+        // actual ball flow. Forward feed runs only while A is held (no flywheel speed gate);
+        // B reverses to clear a jam.
         if (gamepad2.b) {
             safe.setPower(transfer, -Math.abs(DashboardConfig.transferPower));
-        } else if (gamepad2.a && flywheelReady) {
+        } else if (gamepad2.a) {
             safe.setPower(transfer, Math.abs(DashboardConfig.transferPower));
         } else {
             safe.setPower(transfer, 0.0);
