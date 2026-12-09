@@ -1,7 +1,5 @@
 package org.firstinspires.ftc.teamcode;
 
-import android.content.Context;
-
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 
@@ -35,10 +33,6 @@ public class TankShooterTeleOp extends OpMode {
     private long flywheelInReadyRangeSinceNanos;
     private double previousFlywheelVelocity;
     private long previousVelocitySampleNanos;
-    private double lastAppliedP = Double.NaN;
-    private double lastAppliedI = Double.NaN;
-    private double lastAppliedD = Double.NaN;
-    private double lastAppliedF = Double.NaN;
 
     @Override
     public void init() {
@@ -71,23 +65,8 @@ public class TankShooterTeleOp extends OpMode {
         targetFlywheelSpeed = RobotTuning.loadTargetSpeed(
                 hardwareMap.appContext, maximumFlywheelSpeed);
         DashboardConfig.targetFlywheelTicksPerSecond = targetFlywheelSpeed;
-        double[] savedPidf = RobotTuning.loadVelocityPidf(hardwareMap.appContext);
-        if (savedPidf != null) {
-            DashboardConfig.useCustomFlywheelPidf = true;
-            DashboardConfig.flywheelP = savedPidf[0];
-            DashboardConfig.flywheelI = savedPidf[1];
-            DashboardConfig.flywheelD = savedPidf[2];
-            DashboardConfig.flywheelF = savedPidf[3];
-        }
-        if (savedPidf == null) {
-            com.qualcomm.robotcore.hardware.PIDFCoefficients defaults =
-                    flywheel.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
-            DashboardConfig.flywheelP = defaults.p;
-            DashboardConfig.flywheelI = defaults.i;
-            DashboardConfig.flywheelD = defaults.d;
-            DashboardConfig.flywheelF = defaults.f;
-        }
-        applyDashboardPidf();
+        // Flywheel speed uses the Hub's built-in velocity control (setVelocity) with the
+        // default PIDF for the motor type selected in the Robot Configuration. No tuning needed.
 
         // Initial baseline: start with the wedge down to keep it in a predictable state at init.
         wedgeServo.setPosition(RobotTuning.WEDGE_DOWN_POSITION);
@@ -106,7 +85,6 @@ public class TankShooterTeleOp extends OpMode {
     public void loop() {
         targetFlywheelSpeed = Range.clip(
                 DashboardConfig.targetFlywheelTicksPerSecond, 0.0, maximumFlywheelSpeed);
-        applyDashboardPidf();
         driveTank();
 
         boolean shooterTogglePressed = gamepad2.x;
@@ -246,20 +224,6 @@ public class TankShooterTeleOp extends OpMode {
 
     private double applyDeadzone(double stickValue) {
         return Math.abs(stickValue) < RobotTuning.DRIVE_STICK_DEADZONE ? 0.0 : stickValue;
-    }
-
-    private void applyDashboardPidf() {
-        if (!DashboardConfig.useCustomFlywheelPidf) return;
-        if (DashboardConfig.flywheelP != lastAppliedP || DashboardConfig.flywheelI != lastAppliedI
-                || DashboardConfig.flywheelD != lastAppliedD || DashboardConfig.flywheelF != lastAppliedF) {
-            flywheel.setVelocityPIDFCoefficients(DashboardConfig.flywheelP, DashboardConfig.flywheelI,
-                    DashboardConfig.flywheelD, DashboardConfig.flywheelF);
-            lastAppliedP = DashboardConfig.flywheelP;
-            lastAppliedI = DashboardConfig.flywheelI;
-            lastAppliedD = DashboardConfig.flywheelD;
-            lastAppliedF = DashboardConfig.flywheelF;
-            RobotTuning.saveVelocityPidf(hardwareMap.appContext, lastAppliedP, lastAppliedI, lastAppliedD, lastAppliedF);
-        }
     }
 
     @Override

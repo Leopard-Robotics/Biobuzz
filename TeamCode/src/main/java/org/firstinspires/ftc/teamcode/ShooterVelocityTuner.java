@@ -1,220 +1,169 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.acmerobotics.dashboard.FtcDashboard;
+import com.acmerobotics.dashboard.config.Config;
+import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
-import com.qualcomm.robotcore.hardware.PIDFCoefficients;
+import com.qualcomm.robotcore.util.Range;
 
 /**
- * Bench OpMode for adjusting flywheel target velocity and velocity PIDF coefficients.
- * Save button A stores the values on the Robot Controller for use by Tank Shooter TeleOp.
+ * Find the best flywheel speed for shooting. Uses the Hub's built-in velocity control
+ * (no PIDF tuning). Open FTC Dashboard at http://192.168.43.1:8080/dash:
+ *  - Config tab → ShooterVelocityTuner → TARGET_TICKS_PER_SECOND to change speed live.
+ *  - Graph tab → plot "target" and "measured" (ticks/s) to see spin-up and the dip after each shot.
+ *
+ * Gamepad 1: RB flywheel on/off, D-pad up/down ±50 ticks/s, A feed (hold), B reverse transfer,
+ * right/left trigger intake in/out, Y saves the current target for Tank Shooter TeleOp.
  */
+@Config
 @TeleOp(name = "Shooter Velocity Tuner", group = "Tuning")
 public class ShooterVelocityTuner extends OpMode {
-    private enum Coefficient {
-        P, I, D, F
-    }
+    // Live-editable from the Dashboard Config tab.
+    public static double TARGET_TICKS_PER_SECOND = RobotTuning.DEFAULT_FLYWHEEL_TARGET_TICKS_PER_SECOND;
+    public static double TRANSFER_POWER = 1.0;
+    public static double INTAKE_POWER = 1.0;
 
     private DcMotorEx flywheel;
+    private DcMotor intake;
+    private CRServo transfer;
+    private FtcDashboard dashboard;
     private double maximumFlywheelSpeed;
-    private double targetFlywheelSpeed;
-    private double originalP;
-    private double originalI;
-    private double originalD;
-    private double originalF;
-    private double p;
-    private double i;
-    private double d;
-    private double f;
-    private Coefficient selectedCoefficient = Coefficient.P;
-    private boolean flywheelEnabled;
-    private boolean previousFlywheelToggle;
-    private boolean previousTargetIncrease;
-    private boolean previousTargetDecrease;
-    private boolean previousCoefficientIncrease;
-    private boolean previousCoefficientDecrease;
-    private boolean previousSave;
-    private boolean previousRestore;
-    private boolean previousSelect;
 
-    // Initial baseline tuning steps: small changes allow safe incremental adjustment of Hub PIDF.
-    // Increase the step only if repeated button presses make tuning impractically slow.
-    private static final double P_ADJUSTMENT_STEP = 0.1;
-    private static final double I_ADJUSTMENT_STEP = 0.001;
-    private static final double D_ADJUSTMENT_STEP = 0.01;
-    private static final double F_ADJUSTMENT_STEP = 0.1;
+    private boolean flywheelEnabled;
+    private boolean previousToggle;
+    private boolean previousUp;
+    private boolean previousDown;
+    private boolean previousSave;
+    private long readySinceNanos;
+    private String lastSaveMessage = "not saved yet";
 
     @Override
     public void init() {
+        dashboard = FtcDashboard.getInstance();
         flywheel = hardwareMap.get(DcMotorEx.class, RobotTuning.FLYWHEEL_NAME);
+        intake = hardwareMap.get(DcMotor.class, RobotTuning.INTAKE_NAME);
+        transfer = hardwareMap.get(CRServo.class, RobotTuning.TRANSFER_NAME);
+
+        // Keep these directions the same as in TankShooterTeleOp.
         flywheel.setDirection(DcMotor.Direction.FORWARD);
+        intake.setDirection(DcMotor.Direction.FORWARD);
+        transfer.setDirection(DcMotor.Direction.FORWARD);
+
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         flywheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+        intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
 
         maximumFlywheelSpeed = RobotTuning.getMaximumFlywheelTicksPerSecond(flywheel);
-        targetFlywheelSpeed = RobotTuning.loadTargetSpeed(
+        TARGET_TICKS_PER_SECOND = RobotTuning.loadTargetSpeed(
                 hardwareMap.appContext, maximumFlywheelSpeed);
 
-        PIDFCoefficients hubDefaults =
-                flywheel.getPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER);
-        originalP = hubDefaults.p;
-        originalI = hubDefaults.i;
-        originalD = hubDefaults.d;
-        originalF = hubDefaults.f;
-
-        double[] savedPidf = RobotTuning.loadVelocityPidf(hardwareMap.appContext);
-        if (savedPidf == null) {
-            copyOriginalPidf();
-        } else {
-            p = savedPidf[0];
-            i = savedPidf[1];
-            d = savedPidf[2];
-            f = savedPidf[3];
-            applyPidf();
-        }
-
-        telemetry.addLine("Keep the robot secured and the flywheel area clear while tuning.");
-        telemetry.addLine("RB toggles flywheel; D-pad adjusts target speed by 50 ticks/s.");
-        telemetry.addLine("X selects P/I/D/F; left/right adjusts the selected coefficient.");
-        telemetry.addLine("A saves target and PIDF for Tank Shooter TeleOp; B restores Hub defaults.");
-        telemetry.addData("Motor type maximum (ticks/s)", "%.0f", maximumFlywheelSpeed);
+        telemetry.addLine("Shooter Velocity Tuner ready. Secure the robot and keep hands clear.");
+        telemetry.addLine("Dashboard: 192.168.43.1:8080/dash  (Config + Graph tabs)");
+        telemetry.addLine("RB flywheel | D-pad ±50 | A feed | B reverse | triggers intake | Y save");
+        telemetry.addData("Starting target (ticks/s)", "%.0f", TARGET_TICKS_PER_SECOND);
+        telemetry.addData("Motor-type max (ticks/s)", "%.0f", maximumFlywheelSpeed);
         telemetry.update();
     }
 
     @Override
     public void loop() {
-        handleControls();
+        handleButtons();
+        double target = Range.clip(TARGET_TICKS_PER_SECOND, 0.0, maximumFlywheelSpeed);
 
-        double measuredSpeed;
-        if (flywheelEnabled && targetFlywheelSpeed > 0.0) {
-            flywheel.setVelocity(targetFlywheelSpeed);
-            measuredSpeed = flywheel.getVelocity();
+        if (flywheelEnabled && target > 0.0) {
+            flywheel.setVelocity(target);
         } else {
             flywheel.setPower(0.0);
-            measuredSpeed = flywheel.getVelocity();
+        }
+        double measured = flywheel.getVelocity();
+        boolean ready = isReady(target, measured);
+
+        intake.setPower(Range.clip(
+                (gamepad1.right_trigger - gamepad1.left_trigger) * INTAKE_POWER, -1.0, 1.0));
+        if (gamepad1.b) {
+            transfer.setPower(-Math.abs(TRANSFER_POWER));
+        } else if (gamepad1.a) {
+            // Feeds even if not ready, so you can see how speed recovers between shots.
+            transfer.setPower(Math.abs(TRANSFER_POWER));
+        } else {
+            transfer.setPower(0.0);
         }
 
+        double shownTarget = flywheelEnabled ? target : 0.0;
+
+        // Numbers sent with put() can be plotted in the Dashboard Graph tab.
+        TelemetryPacket packet = new TelemetryPacket();
+        packet.put("target", shownTarget);
+        packet.put("measured", measured);
+        packet.put("error", shownTarget - measured);
+        packet.put("measured RPM", RobotTuning.ticksPerSecondToRpm(measured));
+        packet.put("ready", ready ? 1 : 0);
+        packet.put("feeding", gamepad1.a ? 1 : 0);
+        dashboard.sendTelemetryPacket(packet);
+
         telemetry.addData("Flywheel", flywheelEnabled ? "ON" : "OFF");
-        telemetry.addData("Target speed (ticks/s)", "%.0f", targetFlywheelSpeed);
-        telemetry.addData("Measured speed (ticks/s)", "%.0f", measuredSpeed);
-        telemetry.addData("Speed error (ticks/s)", "%.0f",
-                targetFlywheelSpeed - measuredSpeed);
-        telemetry.addData("Selected coefficient", selectedCoefficient);
-        telemetry.addData("Coefficient adjustment step", "%.5f", getSelectedCoefficientStep());
-        telemetry.addData("PIDF", "P %.5f | I %.5f | D %.5f | F %.5f", p, i, d, f);
-        telemetry.addLine("Target should hold steady before feeding a ball in the main TeleOp.");
+        telemetry.addData("Target", "%.0f ticks/s (%.0f RPM)",
+                target, RobotTuning.ticksPerSecondToRpm(target));
+        telemetry.addData("Measured", "%.0f ticks/s (%.0f RPM)",
+                measured, RobotTuning.ticksPerSecondToRpm(measured));
+        telemetry.addData("Error", "%.0f ticks/s", shownTarget - measured);
+        telemetry.addData("Status", ready ? "READY" : (flywheelEnabled ? "SPINNING UP" : "OFF"));
+        telemetry.addData("Saved", lastSaveMessage);
         telemetry.update();
     }
 
-    private void handleControls() {
-        boolean togglePressed = gamepad1.right_bumper;
-        if (togglePressed && !previousFlywheelToggle) {
+    private void handleButtons() {
+        boolean toggle = gamepad1.right_bumper;
+        if (toggle && !previousToggle) {
             flywheelEnabled = !flywheelEnabled;
+            readySinceNanos = 0L;
         }
-        previousFlywheelToggle = togglePressed;
+        previousToggle = toggle;
 
-        boolean targetIncreasePressed = gamepad1.dpad_up;
-        if (targetIncreasePressed && !previousTargetIncrease) {
-            targetFlywheelSpeed = Math.min(
-                    maximumFlywheelSpeed,
-                    targetFlywheelSpeed
-                            + RobotTuning.FLYWHEEL_TARGET_ADJUSTMENT_TICKS_PER_SECOND);
+        boolean up = gamepad1.dpad_up;
+        if (up && !previousUp) {
+            TARGET_TICKS_PER_SECOND = Math.min(maximumFlywheelSpeed,
+                    TARGET_TICKS_PER_SECOND + RobotTuning.FLYWHEEL_TARGET_ADJUSTMENT_TICKS_PER_SECOND);
         }
-        previousTargetIncrease = targetIncreasePressed;
+        previousUp = up;
 
-        boolean targetDecreasePressed = gamepad1.dpad_down;
-        if (targetDecreasePressed && !previousTargetDecrease) {
-            targetFlywheelSpeed = Math.max(
-                    0.0,
-                    targetFlywheelSpeed
-                            - RobotTuning.FLYWHEEL_TARGET_ADJUSTMENT_TICKS_PER_SECOND);
+        boolean down = gamepad1.dpad_down;
+        if (down && !previousDown) {
+            TARGET_TICKS_PER_SECOND = Math.max(0.0,
+                    TARGET_TICKS_PER_SECOND - RobotTuning.FLYWHEEL_TARGET_ADJUSTMENT_TICKS_PER_SECOND);
         }
-        previousTargetDecrease = targetDecreasePressed;
+        previousDown = down;
 
-        boolean selectPressed = gamepad1.x;
-        if (selectPressed && !previousSelect) {
-            Coefficient[] coefficients = Coefficient.values();
-            selectedCoefficient = coefficients[
-                    (selectedCoefficient.ordinal() + 1) % coefficients.length];
+        boolean save = gamepad1.y;
+        if (save && !previousSave) {
+            double target = Range.clip(TARGET_TICKS_PER_SECOND, 0.0, maximumFlywheelSpeed);
+            RobotTuning.saveTargetSpeed(hardwareMap.appContext, target);
+            lastSaveMessage = String.format("%.0f ticks/s", target);
         }
-        previousSelect = selectPressed;
-
-        boolean increasePressed = gamepad1.dpad_right;
-        if (increasePressed && !previousCoefficientIncrease) {
-            adjustSelectedCoefficient(1.0);
-        }
-        previousCoefficientIncrease = increasePressed;
-
-        boolean decreasePressed = gamepad1.dpad_left;
-        if (decreasePressed && !previousCoefficientDecrease) {
-            adjustSelectedCoefficient(-1.0);
-        }
-        previousCoefficientDecrease = decreasePressed;
-
-        boolean restorePressed = gamepad1.b;
-        if (restorePressed && !previousRestore) {
-            copyOriginalPidf();
-            applyPidf();
-        }
-        previousRestore = restorePressed;
-
-        boolean savePressed = gamepad1.a;
-        if (savePressed && !previousSave) {
-            RobotTuning.saveTargetSpeed(hardwareMap.appContext, targetFlywheelSpeed);
-            RobotTuning.saveVelocityPidf(hardwareMap.appContext, p, i, d, f);
-        }
-        previousSave = savePressed;
+        previousSave = save;
     }
 
-    private void adjustSelectedCoefficient(double direction) {
-        switch (selectedCoefficient) {
-            case P:
-                p = Math.max(0.0, p + direction * P_ADJUSTMENT_STEP);
-                break;
-            case I:
-                i = Math.max(0.0, i + direction * I_ADJUSTMENT_STEP);
-                break;
-            case D:
-                d = Math.max(0.0, d + direction * D_ADJUSTMENT_STEP);
-                break;
-            case F:
-                f = Math.max(0.0, f + direction * F_ADJUSTMENT_STEP);
-                break;
+    private boolean isReady(double target, double measured) {
+        if (!flywheelEnabled || target <= 0.0
+                || Math.abs(target - measured) > DashboardConfig.flywheelReadyToleranceTicksPerSecond) {
+            readySinceNanos = 0L;
+            return false;
         }
-        applyPidf();
-    }
-
-    private double getSelectedCoefficientStep() {
-        switch (selectedCoefficient) {
-            case P:
-                return P_ADJUSTMENT_STEP;
-            case I:
-                return I_ADJUSTMENT_STEP;
-            case D:
-                return D_ADJUSTMENT_STEP;
-            case F:
-                return F_ADJUSTMENT_STEP;
-            default:
-                return 0.0;
+        if (readySinceNanos == 0L) {
+            readySinceNanos = System.nanoTime();
         }
-    }
-
-    private void applyPidf() {
-        flywheel.setVelocityPIDFCoefficients(p, i, d, f);
-    }
-
-    private void copyOriginalPidf() {
-        p = originalP;
-        i = originalI;
-        d = originalD;
-        f = originalF;
+        return (System.nanoTime() - readySinceNanos) / 1_000_000.0
+                >= DashboardConfig.flywheelReadyDwellMilliseconds;
     }
 
     @Override
     public void stop() {
-        if (flywheel != null) {
-            flywheel.setPower(0.0);
-        }
+        if (flywheel != null) flywheel.setPower(0.0);
+        if (intake != null) intake.setPower(0.0);
+        if (transfer != null) transfer.setPower(0.0);
     }
 }
