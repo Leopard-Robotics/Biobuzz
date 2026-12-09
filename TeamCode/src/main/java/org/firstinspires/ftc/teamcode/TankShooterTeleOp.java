@@ -11,6 +11,8 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 // import com.qualcomm.robotcore.hardware.Servo; // wedge servo disabled
 import com.qualcomm.robotcore.util.Range;
 
+import java.util.ArrayDeque;
+
 /**
  * Two-driver TeleOp for tank drive, flywheel shooting, intake, transfer, and wedge positioning.
  */
@@ -34,6 +36,9 @@ public class TankShooterTeleOp extends OpMode {
     private long flywheelInReadyRangeSinceNanos;
     private double previousFlywheelVelocity;
     private long previousVelocitySampleNanos;
+    private boolean previousFlywheelReady;
+    private static final int VELOCITY_RANGE_LOG_LENGTH = 5;
+    private final ArrayDeque<String> velocityRangeLog = new ArrayDeque<>();
 
     @Override
     public void init() {
@@ -163,6 +168,7 @@ public class TankShooterTeleOp extends OpMode {
         previousFlywheelVelocity = measuredFlywheelSpeed;
         previousVelocitySampleNanos = sampleNanos;
         boolean flywheelReady = isFlywheelReady(measuredFlywheelSpeed);
+        logVelocityRangeChange(flywheelReady, measuredFlywheelSpeed);
         runIntakeAndTransfer();
         // updateWedgePosition(); // wedge servo disabled
 
@@ -181,6 +187,7 @@ public class TankShooterTeleOp extends OpMode {
                 ? "READY" : (flywheelEnabled ? "WAITING FOR SPEED" : "OFF"));
         telemetry.addData("Intake power", "%.2f", safe.getPower(intake));
         telemetry.addData("Transfer power", "%.2f", safe.getPower(transfer));
+        addVelocityRangeLog();
         // telemetry.addData("Wedge position", "%.2f", wedgeServo.getPosition()); // wedge servo disabled
         telemetry.addLine("Press gamepad 2 Y to save the target speed across Robot Controller restarts.");
     }
@@ -223,6 +230,35 @@ public class TankShooterTeleOp extends OpMode {
         long stableNanos = System.nanoTime() - flywheelInReadyRangeSinceNanos;
         return stableNanos >= Math.max(0.0, DashboardConfig.flywheelReadyDwellMilliseconds)
                 * 1_000_000.0;
+    }
+
+    /**
+     * Records an event each time the flywheel enters or leaves the ready range. The recent events
+     * are re-sent as normal telemetry lines every loop (see addVelocityRangeLog), so they stay
+     * visible on both the Driver Hub and FTC Dashboard. telemetry.log() alone is not enough:
+     * Dashboard only shows a log line for the single update it was sent in.
+     */
+    private void logVelocityRangeChange(boolean flywheelReady, double measuredSpeed) {
+        if (flywheelReady != previousFlywheelReady) {
+            String event = String.format("%5.1fs  %s velocity range: %.0f ticks/s (target %.0f)",
+                    getRuntime(), flywheelReady ? "IN " : "OUT of", measuredSpeed,
+                    targetFlywheelSpeed);
+            velocityRangeLog.addFirst(event);
+            while (velocityRangeLog.size() > VELOCITY_RANGE_LOG_LENGTH) {
+                velocityRangeLog.removeLast();
+            }
+        }
+        previousFlywheelReady = flywheelReady;
+    }
+
+    private void addVelocityRangeLog() {
+        telemetry.addLine("Velocity range log (newest first):");
+        if (velocityRangeLog.isEmpty()) {
+            telemetry.addLine("  (no changes yet)");
+        }
+        for (String event : velocityRangeLog) {
+            telemetry.addLine("  " + event);
+        }
     }
 
     private void runIntakeAndTransfer() {
